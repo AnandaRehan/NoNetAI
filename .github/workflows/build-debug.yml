@@ -1,0 +1,107 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-debug:
+    name: Build & Test Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      # Robolectric downloads its android-all jars outside Gradle, so Gradle's
+      # dependency cache does not cover them.
+      - name: Cache Robolectric Runtime Jars
+        uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-runtime-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-runtime-${{ runner.os }}-
+
+      # Maven Central / Plugin Portal can briefly return "plugin not found" for an
+      # already-published version. Configure the build with retries so a transient
+      # repository failure does not fail the whole job.
+      - name: Resolve Gradle Plugins
+        run: |
+          for attempt in 1 2 3; do
+            echo "Gradle configuration attempt $attempt/3"
+            if ./gradlew help --no-daemon --stacktrace; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Gradle configuration failed after 3 attempts."
+          exit 1
+
+      - name: Run Unit Tests & Verify Screenshots
+        run: |
+          # Bootstrap: the first run records the golden images and uploads them as
+          # artifacts. Commit them, then later runs verify like normal.
+          if ls app/src/test/screenshots/*.png >/dev/null 2>&1; then
+            ./gradlew verifyRoborazziDebug --no-daemon --stacktrace
+          else
+            echo "::warning::No golden screenshots found; recording them once."
+            ./gradlew recordRoborazziDebug --no-daemon --stacktrace
+          fi
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 4
+
+      - name: Upload Test Results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: test-results
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 4
+
+      - name: Upload UI Screenshots
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: app-ui-screenshots
+          path: |
+            app/src/test/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 4
+
+      - name: Upload UI Screenshots roborazzi
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: app-ui-screenshots-roborazzi
+          path: |
+            app/build/outputs/roborazzi/*.png
+          if-no-files-found: ignore
+          retention-days: 4
+
+      - name: Upload outputs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: outputs
+          path: app/build/outputs/*
+          retention-days: 90
