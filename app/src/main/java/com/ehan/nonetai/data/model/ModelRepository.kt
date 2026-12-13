@@ -8,6 +8,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -35,10 +36,27 @@ class ModelRepository(
     private val httpClient: OkHttpClient,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val customStore = CustomModelStore(context)
+
     private val modelsDir: File
         get() = File(context.filesDir, "models").apply { mkdirs() }
 
     fun fileFor(model: AiModel): File = File(modelsDir, model.fileName)
+
+    /** Built-in catalog models followed by files the user imported themselves. */
+    fun allModels(): List<AiModel> = ModelCatalog.all + customStore.snapshot()
+
+    fun byId(id: String?): AiModel? =
+        ModelCatalog.byId(id) ?: customStore.snapshot().firstOrNull { it.id == id }
+
+    fun removeCustomModel(id: String) = customStore.remove(id)
+
+    /** Drops metadata for imported files that are no longer present. */
+    fun pruneMissingCustomModels() {
+        customStore.snapshot()
+            .filterNot { isDownloaded(it) }
+            .forEach { customStore.remove(it.id) }
+    }
 
     fun isDownloaded(model: AiModel): Boolean {
         val file = fileFor(model)
@@ -73,6 +91,24 @@ class ModelRepository(
             val index = cursor.getColumnIndex(OpenableColumns.SIZE)
             if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) {
                 cursor.getLong(index)
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
+
+    /** Returns the provider-reported display name, if it has one. */
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) {
+                cursor.getString(index)
             } else {
                 null
             }
@@ -257,6 +293,157 @@ class ModelRepository(
             throw e
         } catch (t: Throwable) {
             part.delete()
+            throw t
+        }
+    }
+
+    /**
+     * Copies any LiteRT-LM file the user picked, then registers it as a custom model. Unlike the
+     * catalog import above, there is no known expected size or checksum, so the hash is computed
+     * while copying and stored for future integrity checks.
+     */
+    suspend fun importCustomModel(
+        uri: Uri,
+        onProgress: (Long, Long) -> Unit,
+    ): AiModel = withContext(ioDispatcher) {
+        val sourceSize = queryFileSize(uri)?.takeIf { it > 0 }
+        val free = freeSpaceBytes()
+        if (sourceSize != null) {
+            val needed = sourceSize + 128L * 1024 * 1024
+            if (free >= 0 && free < needed) {
+                throw IOException(
+                    "Penyimpanan tidak cukup. Butuh sekitar ${formatBytes(sourceSize)} ruang kosong " +
+                        "untuk menyalin model ini.",
+                )
+            }
+        } else if (free >= 0 && free < 128L * 1024 * 1024) {
+            throw IOException("Penyimpanan tidak cukup untuk menyalin model ini.")
+        }
+
+        val temp = File(modelsDir, "custom-import-${UUID.randomUUID()}.part")
+        val digest = MessageDigest.getInstance("SHA-256")
+        var copied = 0L
+        val total = sourceSize ?: 0L
+
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IOException("File yang dipilih tidak bisa dibuka.")
+            input.use { source ->
+                FileOutputStream(temp).use { out ->
+                    val buffer = ByteArray(256 * 1024)
+                    var lastReport = 0L
+                    onProgress(0, total)
+
+                    // Every .litertlm container starts with this 8-byte magic. Checking it
+                    // stops a wrong pick (GGUF, APK, photo) before it wastes space or time.
+                    val header = ByteArray(8)
+                    var headerRead = 0
+                    while (headerRead < header.size) {
+                        val read = source.read(header, headerRead, header.size - headerRead)
+                        if (read <= 0) break
+                        headerRead += read
+                    }
+                    if (headerRead != header.size ||
+                        String(header, Charsets.US_ASCII) != "LITERTLM"
+                    ) {
+                        throw IOException(
+                            "File ini bukan model LiteRT-LM yang valid. Pilih file " +
+                                ".litertlm (format GGUF/llama.cpp belum didukung).",
+                        )
+                    }
+                    digest.update(header)
+                    out.write(header)
+                    copied = header.size.toLong()
+
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = source.read(buffer)
+                        if (read <= 0) break
+                        copied += read
+                        if (sourceSize != null && copied > sourceSize) {
+                            throw IOException(
+                                "File yang dipilih berubah saat disalin. Coba pilih ulang.",
+                            )
+                        }
+                        digest.update(buffer, 0, read)
+                        out.write(buffer, 0, read)
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport > 150 || copied == total) {
+                            lastReport = now
+                            onProgress(copied, total)
+                        }
+                    }
+                    out.flush()
+                }
+            }
+
+            if (copied <= 0L) {
+                throw IOException("File yang dipilih kosong.")
+            }
+            if (sourceSize != null && copied != sourceSize) {
+                throw IOException(
+                    "File hanya tersalin ${formatBytes(copied)} dari ${formatBytes(sourceSize)}. " +
+                        "Coba pilih ulang filenya.",
+                )
+            }
+            currentCoroutineContext().ensureActive()
+
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            val existing = customStore.snapshot().firstOrNull { model ->
+                model.sha256 != null &&
+                    model.sha256.equals(hash, ignoreCase = true) &&
+                    isDownloaded(model)
+            }
+            if (existing != null) {
+                temp.delete()
+                onProgress(copied, copied)
+                return@withContext existing
+            }
+
+            val sourceName = queryDisplayName(uri)
+            val displayName = sourceName
+                ?.substringBeforeLast('.', sourceName)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: "Model impor"
+            val base = displayName
+                .replace(Regex("[^A-Za-z0-9._-]+"), "_")
+                .trim('_', '.', '-')
+                .take(40)
+                .ifBlank { "Model" }
+            val fileName = "$base-${hash.take(12)}.litertlm"
+            val target = File(modelsDir, fileName)
+
+            target.delete()
+            if (!temp.renameTo(target)) {
+                throw IOException("Gagal menyimpan file model ke penyimpanan aplikasi.")
+            }
+
+            val model = AiModel(
+                id = "custom-$hash",
+                displayName = displayName,
+                tagline = "Model impor",
+                description = "Model LiteRT-LM yang diimpor dari penyimpanan HP. " +
+                    "Kualitas dan kompatibilitas tergantung file yang dipilih.",
+                fileName = fileName,
+                downloadUrl = "",
+                sizeBytes = copied,
+                sha256 = hash,
+                minRamGb = 0,
+                license = "File pengguna",
+                // Qwen3 files think by default; their reasoning channel is not shown in
+                // the chat, so use the fast non-thinking mode for imported Qwen models.
+                disableThinking = displayName.contains("qwen", ignoreCase = true),
+                isCustom = true,
+            )
+            customStore.add(model)
+            onProgress(copied, copied)
+            model
+        } catch (e: CancellationException) {
+            temp.delete()
+            throw e
+        } catch (t: Throwable) {
+            temp.delete()
             throw t
         }
     }

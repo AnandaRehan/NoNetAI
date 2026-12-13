@@ -9,6 +9,7 @@ Tidak ada chat, dokumen, atau suara yang dikirim ke server.
 - Riwayat chat tersimpan lokal (Room)
 - Unduh model sekali, lalu bisa dipakai tanpa internet
 - Impor/ekspor file model lewat penyimpanan HP untuk backup atau pindah perangkat
+- Impor file `.litertlm` lain di luar katalog, lalu pakai seperti model bawaan
 - Pilihan model sesuai RAM perangkat:
   - **Qwen3 0.6B** — 614 MB, untuk HP RAM 4 GB ke atas
   - **Qwen3 1.7B (int4)** — 977 MB, rekomendasi untuk RAM 6 GB
@@ -51,8 +52,9 @@ Tanpa konfigurasi tersebut, build release memakai debug key agar APK tetap bisa 
 - Model disimpan di penyimpanan privat aplikasi (`files/models`). Menghapus data aplikasi
   juga menghapus model yang sudah diunduh.
 - File model bisa dibackup lewat ikon simpan di kartu model, lalu diimpor lagi kalau
-  aplikasi dipasang ulang. Impor menyalin file ke penyimpanan aplikasi dan memeriksa
-  ukuran serta SHA-256 sebelum model dipakai.
+  aplikasi dipasang ulang. Impor model katalog memeriksa ukuran dan SHA-256; impor model
+  lain memeriksa header format LiteRT-LM (`LITERTLM`) lalu menyimpan metadata dan
+  SHA-256-nya di aplikasi. File GGUF/llama.cpp tidak didukung.
 - Update APK harus memakai package dan signing key yang sama. Kalau tidak, Android
   menganggapnya aplikasi lain, sehingga model dan chat tidak ikut terbawa. Ekspor model
   dulu sebelum uninstall atau ganti key.

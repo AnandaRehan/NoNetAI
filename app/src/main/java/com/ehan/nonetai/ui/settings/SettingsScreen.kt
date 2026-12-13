@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ehan.nonetai.BuildConfig
+import com.ehan.nonetai.data.settings.DEFAULT_SYSTEM_PROMPT
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,12 +60,24 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     var prompt by rememberSaveable { mutableStateOf(state.settings.systemPrompt) }
+    var promptEdited by rememberSaveable { mutableStateOf(false) }
     var temperature by remember { mutableFloatStateOf(state.settings.temperature) }
 
-    // Route both the system back gesture and the top-bar button through the safe pop.
-    BackHandler(onBack = onBack)
+    // Do not lose an edited persona when the user goes back without tapping Simpan.
+    val saveAndBack: () -> Unit = {
+        if (promptEdited) {
+            viewModel.savePrompt(prompt)
+            promptEdited = false
+        }
+        onBack()
+    }
 
-    LaunchedEffect(state.settings.systemPrompt) { prompt = state.settings.systemPrompt }
+    // Route both the system back gesture and the top-bar button through the safe pop.
+    BackHandler(onBack = saveAndBack)
+
+    LaunchedEffect(state.settings.systemPrompt) {
+        if (!promptEdited) prompt = state.settings.systemPrompt
+    }
     LaunchedEffect(state.settings.temperature) { temperature = state.settings.temperature }
 
     Scaffold(
@@ -72,7 +85,7 @@ fun SettingsScreen(
             TopAppBar(
                 title = { Text("Pengaturan") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = saveAndBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
                     }
                 },
@@ -96,15 +109,25 @@ fun SettingsScreen(
                 )
                 OutlinedTextField(
                     value = prompt,
-                    onValueChange = { prompt = it },
+                    onValueChange = {
+                        prompt = it
+                        promptEdited = true
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 4,
                     maxLines = 8,
                     label = { Text("System prompt") },
                 )
+                Text(
+                    "Perubahan persona otomatis disimpan saat keluar dari layar ini.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
                         onClick = {
+                            prompt = DEFAULT_SYSTEM_PROMPT
+                            promptEdited = false
                             viewModel.resetPrompt()
                             scope.launch { snackbarHostState.showSnackbar("Persona dikembalikan ke default") }
                         },
@@ -113,6 +136,7 @@ fun SettingsScreen(
                     Button(
                         onClick = {
                             viewModel.savePrompt(prompt)
+                            promptEdited = false
                             scope.launch { snackbarHostState.showSnackbar("Persona disimpan") }
                         },
                     ) { Text("Simpan") }
@@ -195,7 +219,11 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    "Lisensi: Qwen3 (Apache 2.0) • Gemma 4 (Gemma Terms of Use)",
+                    if (state.model?.isCustom == true) {
+                        "Lisensi: file model impor pengguna (di luar katalog NoNet AI)"
+                    } else {
+                        "Lisensi: Qwen3 (Apache 2.0) • Gemma 4 (Gemma Terms of Use)"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(

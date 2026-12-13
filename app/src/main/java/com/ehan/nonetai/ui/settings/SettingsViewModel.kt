@@ -23,12 +23,13 @@ data class SettingsUiState(
 
 class SettingsViewModel(private val app: NonetaiApp) : ViewModel() {
     private val settingsRepo = app.container.settings
+    private val modelsRepo = app.container.models
 
     val uiState = settingsRepo.settings
         .map { settings ->
             SettingsUiState(
                 settings = settings,
-                model = ModelCatalog.byId(settings.selectedModelId)
+                model = modelsRepo.byId(settings.selectedModelId)
                     ?: ModelCatalog.recommendedFor(app),
             )
         }
@@ -39,11 +40,12 @@ class SettingsViewModel(private val app: NonetaiApp) : ViewModel() {
         )
 
     fun savePrompt(prompt: String) {
-        viewModelScope.launch { settingsRepo.setSystemPrompt(prompt.trim()) }
+        // Application scope keeps the write alive if the user immediately goes back.
+        app.container.appScope.launch { settingsRepo.setSystemPrompt(prompt.trim()) }
     }
 
     fun resetPrompt() {
-        viewModelScope.launch { settingsRepo.setSystemPrompt(DEFAULT_SYSTEM_PROMPT) }
+        app.container.appScope.launch { settingsRepo.setSystemPrompt(DEFAULT_SYSTEM_PROMPT) }
     }
 
     fun setTemperature(value: Float) {

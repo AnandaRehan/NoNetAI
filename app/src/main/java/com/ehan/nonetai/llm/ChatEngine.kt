@@ -259,6 +259,11 @@ class ChatEngine(private val context: Context) {
             if (turn.role == "user") Message.user(turn.content) else Message.model(turn.content)
         }
 
+        Log.i(
+            TAG,
+            "Creating conversation: persona=${systemPrompt.length} chars, " +
+                "history=${initialMessages.size} messages",
+        )
         val created = currentEngine.createConversation(
             ConversationConfig(
                 systemInstruction = Contents.of(systemPrompt),
@@ -268,6 +273,13 @@ class ChatEngine(private val context: Context) {
                     topP = 0.95,
                     temperature = temperature.toDouble(),
                 ),
+                extraContext = if (model.disableThinking) {
+                    mapOf("enable_thinking" to false)
+                } else {
+                    emptyMap()
+                },
+                // Prefill the persona now, so the first reply cannot race the preface setup.
+                prefillPrefaceOnInit = true,
                 maxOutputToken = 1024,
             ),
         )

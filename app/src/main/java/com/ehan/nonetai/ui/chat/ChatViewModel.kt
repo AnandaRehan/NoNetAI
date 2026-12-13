@@ -21,6 +21,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
@@ -79,7 +80,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
     init {
         viewModelScope.launch {
             settingsRepo.settings.collect { settings ->
-                val selected = ModelCatalog.byId(settings.selectedModelId)
+                val selected = modelsRepo.byId(settings.selectedModelId)
                 val model = selected ?: ModelCatalog.recommendedFor(app)
                 if (selected == null) {
                     settingsRepo.setSelectedModelId(model.id)
@@ -182,7 +183,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
     /** Call when the screen becomes visible again (e.g. back from the model manager). */
     fun refreshModelState() {
         val current = _uiState.value
-        val model = ModelCatalog.byId(current.settings.selectedModelId)
+        val model = modelsRepo.byId(current.settings.selectedModelId)
             ?: ModelCatalog.recommendedFor(app)
         _uiState.update {
             it.copy(model = model, modelReady = modelsRepo.isDownloaded(model))
@@ -345,6 +346,10 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
                     buildDocumentContext(documentId, snapshot.documentName, text)
                 }
 
+                // Read again right before generation: a persona saved on the settings screen
+                // must apply even when the UI state has not re-collected the DataStore flow yet.
+                val latestSettings = settingsRepo.settings.first()
+
                 val answer = chatEngine.streamAnswer(
                     model = model,
                     modelFile = modelsRepo.fileFor(model),
@@ -353,9 +358,9 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
                     prompt = text,
                     documentId = snapshot.documentId,
                     documentContext = documentContext,
-                    systemPrompt = snapshot.settings.systemPrompt,
-                    temperature = snapshot.settings.temperature,
-                    preferGpu = snapshot.settings.preferGpu,
+                    systemPrompt = latestSettings.systemPrompt,
+                    temperature = latestSettings.temperature,
+                    preferGpu = latestSettings.preferGpu,
                     onPrepareStage = { stage ->
                         val detail = when (stage) {
                             ChatEngine.PrepareStage.LOADING_MODEL ->

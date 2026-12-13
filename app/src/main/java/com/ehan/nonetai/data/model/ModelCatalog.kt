@@ -22,6 +22,8 @@ data class AiModel(
     val license: String,
     /** Qwen3 models think by default; chat should use the fast, non-thinking mode. */
     val disableThinking: Boolean = false,
+    /** True for a file the user imported from storage instead of the built-in catalog. */
+    val isCustom: Boolean = false,
 )
 
 object ModelCatalog {

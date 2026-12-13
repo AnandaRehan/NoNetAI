@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -36,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -88,6 +90,11 @@ fun ModelsScreen(
         exportTargetId = null
         if (uri != null && target != null) viewModel.exportModel(target, uri)
     }
+    val customImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.importCustomModel(uri)
+    }
 
     // Route both the system back gesture and the top-bar button through the safe pop.
     BackHandler(onBack = onBack)
@@ -121,6 +128,17 @@ fun ModelsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { DownloadInfoCard(state) }
+            item {
+                OutlinedButton(
+                    onClick = { customImportLauncher.launch(arrayOf("*/*")) },
+                    enabled = !state.anyDownloading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Impor model lain (.litertlm)")
+                }
+            }
             items(state.models, key = { it.id }) { model ->
                 ModelCard(
                     state = state,
@@ -156,7 +174,8 @@ fun ModelsScreen(
     state.transfer?.let { transfer ->
         TransferDialog(
             transfer = transfer,
-            modelName = state.models.firstOrNull { it.id == transfer.modelId }?.displayName
+            modelName = (transfer as? ModelTransfer.Importing)?.label
+                ?: state.models.firstOrNull { it.id == transfer.modelId }?.displayName
                 ?: transfer.modelId,
             onCancel = viewModel::cancelTransfer,
         )
@@ -168,8 +187,15 @@ fun ModelsScreen(
             title = { Text("Hapus model?") },
             text = {
                 Text(
-                    "File ${model.displayName} (${formatBytes(model.sizeBytes)}) akan dihapus dari HP. " +
-                        "Chat tetap tersimpan, tapi model harus diunduh ulang untuk dipakai lagi.",
+                    if (model.isCustom) {
+                        "File ${model.displayName} (${formatBytes(model.sizeBytes)}) akan dihapus " +
+                            "dari HP dan dari daftar model impor. Chat tetap tersimpan. Kalau " +
+                            "belum dibackup, file ini tidak bisa diunduh ulang dari internet."
+                    } else {
+                        "File ${model.displayName} (${formatBytes(model.sizeBytes)}) akan dihapus " +
+                            "dari HP. Chat tetap tersimpan, tapi model harus diunduh ulang untuk " +
+                            "dipakai lagi."
+                    },
                 )
             },
             confirmButton = {
@@ -192,12 +218,13 @@ private fun TransferDialog(
     onCancel: () -> Unit,
 ) {
     val importing = transfer is ModelTransfer.Importing
-    val fraction = if (transfer.total > 0) {
+    val knownTotal = transfer.total > 0
+    val fraction = if (knownTotal) {
         (transfer.bytes.toFloat() / transfer.total).coerceIn(0f, 1f)
     } else {
         0f
     }
-    val finishing = transfer.total > 0 && transfer.bytes >= transfer.total
+    val finishing = knownTotal && transfer.bytes >= transfer.total
 
     AlertDialog(
         onDismissRequest = {},
@@ -224,13 +251,21 @@ private fun TransferDialog(
                         )
                     }
                 } else {
-                    LinearProgressIndicator(
-                        progress = { fraction },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    if (knownTotal) {
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
                     Text(
-                        "${formatBytes(transfer.bytes)} / ${formatBytes(transfer.total)} • " +
-                            "${(fraction * 100).toInt()}%",
+                        if (knownTotal) {
+                            "${formatBytes(transfer.bytes)} / ${formatBytes(transfer.total)} • " +
+                                "${(fraction * 100).toInt()}%"
+                        } else {
+                            "${formatBytes(transfer.bytes)} disalin…"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -278,6 +313,11 @@ private fun DownloadInfoCard(state: ModelsUiState) {
                 "Sudah punya file model, misalnya hasil backup? Pakai tombol Impor di kartu " +
                     "model—nggak perlu unduh ulang. Model yang sudah terpasang bisa dibackup " +
                     "lewat ikon simpan.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                "Mau model LiteRT-LM lain yang nggak ada di daftar? Pakai tombol Impor model " +
+                    "lain. Format yang didukung hanya .litertlm; file GGUF/llama.cpp belum bisa.",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (!state.deviceSupported) {
@@ -351,8 +391,12 @@ private fun ModelCard(
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MetaText(formatBytes(model.sizeBytes))
-                MetaText("RAM ≥ ${model.minRamGb} GB")
-                MetaText(model.license)
+                if (model.isCustom) {
+                    MetaText("Model impor")
+                } else {
+                    MetaText("RAM ≥ ${model.minRamGb} GB")
+                    MetaText(model.license)
+                }
             }
 
             if (state.ramGb > 0 && state.ramGb < model.minRamGb - 0.7) {
@@ -456,30 +500,43 @@ private fun ModelCard(
                 }
 
                 DownloadState.Idle -> {
-                    Button(
-                        onClick = onDownload,
-                        enabled = !state.anyDownloading,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Unduh ${formatBytes(model.sizeBytes)}")
-                    }
-                    TextButton(
-                        onClick = onImport,
-                        enabled = !state.anyDownloading,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Filled.FolderOpen, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Sudah punya file? Impor dari penyimpanan")
-                    }
-                    if (state.anyDownloading) {
+                    if (model.isCustom) {
                         Text(
-                            "Selesaikan atau batalkan proses lain dulu.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            "File model ini sudah tidak ada di penyimpanan aplikasi. " +
+                                "Impor ulang lewat tombol Impor model lain di atas.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
                         )
+                        TextButton(
+                            onClick = onDelete,
+                            enabled = !state.anyDownloading,
+                        ) { Text("Hapus dari daftar") }
+                    } else {
+                        Button(
+                            onClick = onDownload,
+                            enabled = !state.anyDownloading,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Unduh ${formatBytes(model.sizeBytes)}")
+                        }
+                        TextButton(
+                            onClick = onImport,
+                            enabled = !state.anyDownloading,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sudah punya file? Impor dari penyimpanan")
+                        }
+                        if (state.anyDownloading) {
+                            Text(
+                                "Selesaikan atau batalkan proses lain dulu.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
