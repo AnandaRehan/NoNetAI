@@ -1,5 +1,6 @@
 package com.ehan.nonetai.ui.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -59,6 +60,9 @@ fun SettingsScreen(
 
     var prompt by rememberSaveable { mutableStateOf(state.settings.systemPrompt) }
     var temperature by remember { mutableFloatStateOf(state.settings.temperature) }
+
+    // Route both the system back gesture and the top-bar button through the safe pop.
+    BackHandler(onBack = onBack)
 
     LaunchedEffect(state.settings.systemPrompt) { prompt = state.settings.systemPrompt }
     LaunchedEffect(state.settings.temperature) { temperature = state.settings.temperature }

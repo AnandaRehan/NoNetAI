@@ -1,5 +1,6 @@
 package com.ehan.nonetai.ui.models
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -61,6 +62,9 @@ fun ModelsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var deleteTarget by remember { mutableStateOf<AiModel?>(null) }
+
+    // Route both the system back gesture and the top-bar button through the safe pop.
+    BackHandler(onBack = onBack)
 
     LaunchedEffect(Unit) { viewModel.refreshFromDisk() }
 

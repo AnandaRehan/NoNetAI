@@ -1,5 +1,6 @@
 package com.ehan.nonetai.ui.documents
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +64,9 @@ fun DocumentsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var deleteTarget by remember { mutableStateOf<DocumentEntity?>(null) }
+
+    // Route both the system back gesture and the top-bar button through the safe pop.
+    BackHandler(onBack = onBack)
 
     val pickDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),

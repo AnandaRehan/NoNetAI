@@ -16,7 +16,7 @@ espressoCore = "3.7.0"
 lifecycleRuntimeKtx = "2.8.7"
 lifecycleViewmodelCompose = "2.8.7"
 lifecycleRuntimeCompose = "2.8.7"
-navigationCompose = "2.8.9"
+navigationCompose = "2.10.2"
 
 # Kotlin & testing
 googleDevtoolsKsp = "2.3.5"
