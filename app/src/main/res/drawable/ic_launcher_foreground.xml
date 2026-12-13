@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Chat bubble for the adaptive launcher icon. Content stays inside the safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#FFFDF5"
+        android:pathData="M34,30 h40 a10,10 0 0 1 10,10 v24 a10,10 0 0 1 -10,10 h-20 l-12,10 v-10 h-8 a10,10 0 0 1 -10,-10 v-24 a10,10 0 0 1 10,-10 z" />
+
+    <path
+        android:fillColor="#386A20"
+        android:pathData="M40.5,52 a3.5,3.5 0 1 1 7,0 a3.5,3.5 0 1 1 -7,0 z" />
+    <path
+        android:fillColor="#386A20"
+        android:pathData="M50.5,52 a3.5,3.5 0 1 1 7,0 a3.5,3.5 0 1 1 -7,0 z" />
+    <path
+        android:fillColor="#386A20"
+        android:pathData="M60.5,52 a3.5,3.5 0 1 1 7,0 a3.5,3.5 0 1 1 -7,0 z" />
+</vector>

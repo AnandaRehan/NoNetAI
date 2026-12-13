@@ -1,0 +1,173 @@
+package com.ehan.nonetai.ui.models
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.ehan.nonetai.NonetaiApp
+import com.ehan.nonetai.data.model.AiModel
+import com.ehan.nonetai.data.model.DownloadState
+import com.ehan.nonetai.data.model.ModelCatalog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class ModelsUiState(
+    val models: List<AiModel> = ModelCatalog.all,
+    val selectedId: String = "",
+    val recommendedId: String = "",
+    val ramGb: Double = 0.0,
+    val freeSpaceBytes: Long = -1,
+    val downloads: Map<String, DownloadState> = emptyMap(),
+    val deviceSupported: Boolean = true,
+    val error: String? = null,
+) {
+    val anyDownloading: Boolean
+        get() = downloads.values.any { it is DownloadState.Downloading || it is DownloadState.Verifying }
+}
+
+class ModelsViewModel(private val app: NonetaiApp) : ViewModel() {
+    private val settingsRepo = app.container.settings
+    private val modelsRepo = app.container.models
+    private val recommended = ModelCatalog.recommendedFor(app)
+
+    private val _uiState = MutableStateFlow(
+        ModelsUiState(
+            selectedId = recommended.id,
+            recommendedId = recommended.id,
+            ramGb = ModelCatalog.totalRamGb(app),
+            freeSpaceBytes = modelsRepo.freeSpaceBytes(),
+            downloads = ModelCatalog.all.associate { model ->
+                model.id to if (modelsRepo.isDownloaded(model)) DownloadState.Ready else DownloadState.Idle
+            },
+            deviceSupported = app.container.chatEngine.isSupportedAbi(),
+        ),
+    )
+    val uiState = _uiState.asStateFlow()
+
+    private var downloadJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            settingsRepo.settings.collect { settings ->
+                val selected = ModelCatalog.byId(settings.selectedModelId) ?: recommended
+                _uiState.update { it.copy(selectedId = selected.id) }
+            }
+        }
+    }
+
+    fun refreshFromDisk() {
+        val current = _uiState.value
+        val updated = current.downloads.mapValues { (id, state) ->
+            if (state is DownloadState.Downloading || state is DownloadState.Verifying) {
+                state
+            } else {
+                val model = ModelCatalog.byId(id)
+                if (model != null && modelsRepo.isDownloaded(model)) DownloadState.Ready else DownloadState.Idle
+            }
+        }
+        _uiState.update {
+            it.copy(downloads = updated, freeSpaceBytes = modelsRepo.freeSpaceBytes())
+        }
+    }
+
+    fun download(model: AiModel) {
+        if (downloadJob?.isActive == true) return
+        _uiState.update {
+            it.copy(
+                error = null,
+                downloads = it.downloads + (model.id to DownloadState.Downloading(
+                    bytes = modelsRepo.partialBytes(model),
+                    total = model.sizeBytes,
+                )),
+            )
+        }
+        downloadJob = viewModelScope.launch {
+            try {
+                modelsRepo.download(model) { done, total ->
+                    val state = if (total > 0 && done >= total) {
+                        DownloadState.Verifying
+                    } else {
+                        DownloadState.Downloading(done, total)
+                    }
+                    _uiState.update {
+                        it.copy(downloads = it.downloads + (model.id to state))
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        downloads = it.downloads + (model.id to DownloadState.Ready),
+                        freeSpaceBytes = modelsRepo.freeSpaceBytes(),
+                    )
+                }
+                val settings = settingsRepo.settings.first()
+                val selected = ModelCatalog.byId(settings.selectedModelId)
+                if (selected == null || !modelsRepo.isDownloaded(selected)) {
+                    settingsRepo.setSelectedModelId(model.id)
+                }
+            } catch (e: CancellationException) {
+                _uiState.update {
+                    it.copy(
+                        downloads = it.downloads + (model.id to DownloadState.Idle),
+                        freeSpaceBytes = modelsRepo.freeSpaceBytes(),
+                    )
+                }
+                throw e
+            } catch (t: Throwable) {
+                val message = t.message ?: "Unduhan gagal. Coba lagi."
+                _uiState.update {
+                    it.copy(
+                        downloads = it.downloads + (model.id to DownloadState.Failed(message)),
+                        error = message,
+                        freeSpaceBytes = modelsRepo.freeSpaceBytes(),
+                    )
+                }
+            } finally {
+                downloadJob = null
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
+    }
+
+    fun delete(model: AiModel) {
+        val current = _uiState.value.downloads[model.id]
+        if (downloadJob?.isActive == true &&
+            (current is DownloadState.Downloading || current is DownloadState.Verifying)
+        ) {
+            return
+        }
+        modelsRepo.delete(model)
+        _uiState.update {
+            it.copy(
+                downloads = it.downloads + (model.id to DownloadState.Idle),
+                freeSpaceBytes = modelsRepo.freeSpaceBytes(),
+            )
+        }
+    }
+
+    fun selectModel(model: AiModel) {
+        viewModelScope.launch { settingsRepo.setSelectedModelId(model.id) }
+    }
+
+    fun dismissError() {
+        _uiState.update { it.copy(error = null) }
+    }
+
+    companion object {
+        val Factory: ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                ModelsViewModel(this[APPLICATION_KEY] as NonetaiApp)
+            }
+        }
+    }
+}
