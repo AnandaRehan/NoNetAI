@@ -43,6 +43,7 @@ data class ChatUiState(
     val streamingText: String? = null,
     val generating: Boolean = false,
     val preparingModel: Boolean = false,
+    val preparingDetail: String? = null,
     val input: String = "",
     val settings: AppSettings = AppSettings(),
     val model: AiModel? = null,
@@ -211,7 +212,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
         _uiState.update {
             it.copy(
                 streamingText = null,
-                preparingModel = false,
+                preparingModel = false, preparingDetail = null,
                 error = null,
                 documentId = null,
                 documentName = null,
@@ -248,7 +249,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
                 documentId = documentId,
                 documentName = state.documents.firstOrNull { it.id == documentId }?.name,
                 streamingText = null,
-                preparingModel = false,
+                preparingModel = false, preparingDetail = null,
                 error = null,
             )
         }
@@ -264,7 +265,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
                 _uiState.update {
                     it.copy(
                         streamingText = null,
-                        preparingModel = false,
+                        preparingModel = false, preparingDetail = null,
                         documentId = null,
                         documentName = null,
                     )
@@ -300,6 +301,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
                 error = null,
                 generating = true,
                 preparingModel = true,
+                preparingDetail = "Menyiapkan mesin AI…",
                 streamingText = null,
             )
         }
@@ -354,11 +356,24 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
                     systemPrompt = snapshot.settings.systemPrompt,
                     temperature = snapshot.settings.temperature,
                     preferGpu = snapshot.settings.preferGpu,
+                    onPrepareStage = { stage ->
+                        val detail = when (stage) {
+                            ChatEngine.PrepareStage.LOADING_MODEL ->
+                                "Memuat ${model.displayName} ke RAM…"
+                            ChatEngine.PrepareStage.PREPARING_CONVERSATION ->
+                                "Menyiapkan percakapan…"
+                            ChatEngine.PrepareStage.WAITING_FIRST_TOKEN ->
+                                "Memproses pesan pertama…"
+                        }
+                        if (_uiState.value.activeConversationId == id) {
+                            _uiState.update { it.copy(preparingDetail = detail) }
+                        }
+                    },
                     onChunk = { textSoFar ->
                         partial = textSoFar
                         if (_uiState.value.activeConversationId == id) {
                             _uiState.update {
-                                it.copy(preparingModel = false, streamingText = textSoFar)
+                                it.copy(preparingModel = false, preparingDetail = null, streamingText = textSoFar)
                             }
                         }
                     },
@@ -385,7 +400,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
                 }
             } finally {
                 _uiState.update {
-                    it.copy(generating = false, preparingModel = false, streamingText = null)
+                    it.copy(generating = false, preparingModel = false, preparingDetail = null, streamingText = null)
                 }
                 generationJob = null
             }
@@ -395,7 +410,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
     fun stopGenerating() {
         chatEngine.stop()
         generationJob?.cancel()
-        _uiState.update { it.copy(preparingModel = false) }
+        _uiState.update { it.copy(preparingModel = false, preparingDetail = null) }
     }
 
     private suspend fun buildDocumentContext(

@@ -1,6 +1,8 @@
 package com.ehan.nonetai.ui.models
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +22,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -33,6 +37,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,11 +70,35 @@ fun ModelsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var deleteTarget by remember { mutableStateOf<AiModel?>(null) }
+    var importTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val target = importTargetId?.let { id -> state.models.firstOrNull { it.id == id } }
+        importTargetId = null
+        if (uri != null && target != null) viewModel.importModel(target, uri)
+    }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        val target = exportTargetId?.let { id -> state.models.firstOrNull { it.id == id } }
+        exportTargetId = null
+        if (uri != null && target != null) viewModel.exportModel(target, uri)
+    }
 
     // Route both the system back gesture and the top-bar button through the safe pop.
     BackHandler(onBack = onBack)
 
     LaunchedEffect(Unit) { viewModel.refreshFromDisk() }
+    LaunchedEffect(state.message) {
+        state.message?.let { message ->
+            snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Long)
+            viewModel.dismissMessage()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -79,6 +111,7 @@ fun ModelsScreen(
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -96,6 +129,14 @@ fun ModelsScreen(
                     onCancel = viewModel::cancelDownload,
                     onSelect = { viewModel.selectModel(model) },
                     onDelete = { deleteTarget = model },
+                    onImport = {
+                        importTargetId = model.id
+                        importLauncher.launch(arrayOf("*/*"))
+                    },
+                    onExport = {
+                        exportTargetId = model.id
+                        exportLauncher.launch(model.fileName)
+                    },
                 )
             }
             item {
@@ -110,6 +151,15 @@ fun ModelsScreen(
                 )
             }
         }
+    }
+
+    state.transfer?.let { transfer ->
+        TransferDialog(
+            transfer = transfer,
+            modelName = state.models.firstOrNull { it.id == transfer.modelId }?.displayName
+                ?: transfer.modelId,
+            onCancel = viewModel::cancelTransfer,
+        )
     }
 
     deleteTarget?.let { model ->
@@ -136,6 +186,75 @@ fun ModelsScreen(
 }
 
 @Composable
+private fun TransferDialog(
+    transfer: ModelTransfer,
+    modelName: String,
+    onCancel: () -> Unit,
+) {
+    val importing = transfer is ModelTransfer.Importing
+    val fraction = if (transfer.total > 0) {
+        (transfer.bytes.toFloat() / transfer.total).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val finishing = transfer.total > 0 && transfer.bytes >= transfer.total
+
+    AlertDialog(
+        onDismissRequest = {},
+        title = {
+            Text(if (importing) "Mengimpor model" else "Menyimpan backup")
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(modelName, style = MaterialTheme.typography.titleSmall)
+                if (finishing) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (importing) {
+                                "Memeriksa keutuhan file model…"
+                            } else {
+                                "Menyelesaikan backup…"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                } else {
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "${formatBytes(transfer.bytes)} / ${formatBytes(transfer.total)} • " +
+                            "${(fraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    if (importing) {
+                        "File disalin ke penyimpanan aplikasi. Jangan tutup aplikasi selama " +
+                            "proses ini; kalau dibatalkan, file setengah jadi akan dihapus."
+                    } else {
+                        "File model ditulis ke lokasi yang lu pilih. Jangan tutup aplikasi " +
+                            "selama proses ini."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onCancel) { Text("Batal") }
+        },
+    )
+}
+
+@Composable
 private fun DownloadInfoCard(state: ModelsUiState) {
     Card(
         colors = CardDefaults.cardColors(
@@ -153,6 +272,12 @@ private fun DownloadInfoCard(state: ModelsUiState) {
                 "Model disimpan di penyimpanan aplikasi. Setelah unduhan selesai, semua chat " +
                     "diproses di HP tanpa internet. Kalau layar ini ditutup, unduhan berhenti " +
                     "sementara dan bisa dilanjutkan nanti.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                "Sudah punya file model, misalnya hasil backup? Pakai tombol Impor di kartu " +
+                    "model—nggak perlu unduh ulang. Model yang sudah terpasang bisa dibackup " +
+                    "lewat ikon simpan.",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (!state.deviceSupported) {
@@ -179,6 +304,8 @@ private fun ModelCard(
     onCancel: () -> Unit,
     onSelect: () -> Unit,
     onDelete: () -> Unit,
+    onImport: () -> Unit,
+    onExport: () -> Unit,
 ) {
     val download = state.downloads[model.id] ?: DownloadState.Idle
     val selected = state.selectedId == model.id
@@ -273,7 +400,20 @@ private fun ModelCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    Button(onClick = onDownload) { Text("Coba lagi") }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Button(onClick = onDownload) { Text("Coba lagi") }
+                        TextButton(
+                            onClick = onImport,
+                            enabled = !state.anyDownloading,
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Impor file")
+                        }
+                    }
                 }
 
                 DownloadState.Ready -> {
@@ -297,7 +437,19 @@ private fun ModelCard(
                             FilledTonalButton(onClick = onSelect) { Text("Pakai model ini") }
                         }
                         Spacer(Modifier.weight(1f))
-                        IconButton(onClick = onDelete) {
+                        IconButton(
+                            onClick = onExport,
+                            enabled = !state.anyDownloading,
+                        ) {
+                            Icon(
+                                Icons.Filled.SaveAlt,
+                                contentDescription = "Ekspor/backup model ke penyimpanan",
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            enabled = !state.anyDownloading,
+                        ) {
                             Icon(Icons.Filled.Delete, contentDescription = "Hapus model")
                         }
                     }
@@ -307,14 +459,24 @@ private fun ModelCard(
                     Button(
                         onClick = onDownload,
                         enabled = !state.anyDownloading,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Filled.Download, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Unduh ${formatBytes(model.sizeBytes)}")
                     }
+                    TextButton(
+                        onClick = onImport,
+                        enabled = !state.anyDownloading,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sudah punya file? Impor dari penyimpanan")
+                    }
                     if (state.anyDownloading) {
                         Text(
-                            "Selesaikan atau batalkan unduhan lain dulu.",
+                            "Selesaikan atau batalkan proses lain dulu.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

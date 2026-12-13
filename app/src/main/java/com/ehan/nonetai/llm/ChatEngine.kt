@@ -31,6 +31,13 @@ import kotlinx.coroutines.withContext
 class ChatEngine(private val context: Context) {
     data class Turn(val role: String, val content: String)
 
+    /** Coarse steps shown in the chat while the first token is not ready yet. */
+    enum class PrepareStage {
+        LOADING_MODEL,
+        PREPARING_CONVERSATION,
+        WAITING_FIRST_TOKEN,
+    }
+
     class ModelNotReadyException(message: String) : Exception(message)
     class UnsupportedDeviceException(message: String) : Exception(message)
     class EngineLoadException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -74,6 +81,7 @@ class ChatEngine(private val context: Context) {
         systemPrompt: String,
         temperature: Float,
         preferGpu: Boolean,
+        onPrepareStage: (PrepareStage) -> Unit = {},
         onChunk: (String) -> Unit,
     ): String = generationMutex.withLock {
         if (!isSupportedAbi()) {
@@ -85,15 +93,17 @@ class ChatEngine(private val context: Context) {
         if (!modelFile.isFile || modelFile.length() != model.sizeBytes) {
             throw ModelNotReadyException(
                 "Model \"${model.displayName}\" belum diunduh dengan lengkap. " +
-                    "Buka menu Model AI untuk mengunduhnya.",
+                    "Buka menu Model AI untuk mengunduh atau mengimpornya.",
             )
         }
 
         synchronized(lock) { generating = true }
         val builder = StringBuilder()
         try {
+            onPrepareStage(PrepareStage.LOADING_MODEL)
             val activeConversation = withContext(Dispatchers.Default) {
                 ensureEngine(model, modelFile, preferGpu)
+                onPrepareStage(PrepareStage.PREPARING_CONVERSATION)
                 ensureConversation(
                     model = model,
                     conversationId = conversationId,
@@ -103,6 +113,7 @@ class ChatEngine(private val context: Context) {
                     documentId = documentId,
                 )
             }
+            onPrepareStage(PrepareStage.WAITING_FIRST_TOKEN)
 
             val effectivePrompt = if (documentContext.isNullOrBlank()) {
                 prompt

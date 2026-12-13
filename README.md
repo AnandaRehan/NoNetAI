@@ -8,6 +8,7 @@ Tidak ada chat, dokumen, atau suara yang dikirim ke server.
 - Chat streaming dengan model bahasa lokal (LiteRT-LM / Google AI Edge)
 - Riwayat chat tersimpan lokal (Room)
 - Unduh model sekali, lalu bisa dipakai tanpa internet
+- Impor/ekspor file model lewat penyimpanan HP untuk backup atau pindah perangkat
 - Pilihan model sesuai RAM perangkat:
   - **Qwen3 0.6B** — 614 MB, untuk HP RAM 4 GB ke atas
   - **Qwen3 1.7B (int4)** — 977 MB, rekomendasi untuk RAM 6 GB
@@ -49,6 +50,12 @@ Tanpa konfigurasi tersebut, build release memakai debug key agar APK tetap bisa 
   HP Android 32-bit saja tidak didukung.
 - Model disimpan di penyimpanan privat aplikasi (`files/models`). Menghapus data aplikasi
   juga menghapus model yang sudah diunduh.
+- File model bisa dibackup lewat ikon simpan di kartu model, lalu diimpor lagi kalau
+  aplikasi dipasang ulang. Impor menyalin file ke penyimpanan aplikasi dan memeriksa
+  ukuran serta SHA-256 sebelum model dipakai.
+- Update APK harus memakai package dan signing key yang sama. Kalau tidak, Android
+  menganggapnya aplikasi lain, sehingga model dan chat tidak ikut terbawa. Ekspor model
+  dulu sebelum uninstall atau ganti key.
 - Unduhan yang terputus bisa dilanjutkan: data parsial disimpan sebagai `.part`.
 - Akselerasi GPU bersifat eksperimental. Jika gagal, aplikasi otomatis memakai CPU.
 - Input suara memakai `SpeechRecognizer` on-device. Di HP tanpa fitur tersebut tombol

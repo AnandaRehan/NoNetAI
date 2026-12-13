@@ -1,5 +1,6 @@
 package com.ehan.nonetai.ui.models
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -19,6 +20,24 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+sealed interface ModelTransfer {
+    val modelId: String
+    val bytes: Long
+    val total: Long
+
+    data class Importing(
+        override val modelId: String,
+        override val bytes: Long,
+        override val total: Long,
+    ) : ModelTransfer
+
+    data class Exporting(
+        override val modelId: String,
+        override val bytes: Long,
+        override val total: Long,
+    ) : ModelTransfer
+}
+
 data class ModelsUiState(
     val models: List<AiModel> = ModelCatalog.all,
     val selectedId: String = "",
@@ -26,11 +45,14 @@ data class ModelsUiState(
     val ramGb: Double = 0.0,
     val freeSpaceBytes: Long = -1,
     val downloads: Map<String, DownloadState> = emptyMap(),
+    val transfer: ModelTransfer? = null,
+    val message: String? = null,
     val deviceSupported: Boolean = true,
     val error: String? = null,
 ) {
     val anyDownloading: Boolean
-        get() = downloads.values.any { it is DownloadState.Downloading || it is DownloadState.Verifying }
+        get() = transfer != null ||
+            downloads.values.any { it is DownloadState.Downloading || it is DownloadState.Verifying }
 }
 
 class ModelsViewModel(private val app: NonetaiApp) : ViewModel() {
@@ -53,6 +75,7 @@ class ModelsViewModel(private val app: NonetaiApp) : ViewModel() {
     val uiState = _uiState.asStateFlow()
 
     private var downloadJob: Job? = null
+    private var transferJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -79,7 +102,7 @@ class ModelsViewModel(private val app: NonetaiApp) : ViewModel() {
     }
 
     fun download(model: AiModel) {
-        if (downloadJob?.isActive == true) return
+        if (downloadJob?.isActive == true || transferJob?.isActive == true) return
         _uiState.update {
             it.copy(
                 error = null,
@@ -139,8 +162,129 @@ class ModelsViewModel(private val app: NonetaiApp) : ViewModel() {
         downloadJob?.cancel()
     }
 
+    fun importModel(model: AiModel, uri: Uri) {
+        if (downloadJob?.isActive == true || transferJob?.isActive == true) return
+
+        transferJob = viewModelScope.launch {
+            val thisJob = this.coroutineContext[Job]
+            _uiState.update {
+                it.copy(
+                    transfer = ModelTransfer.Importing(model.id, 0, model.sizeBytes),
+                    message = null,
+                )
+            }
+            try {
+                modelsRepo.importModel(model, uri) { done, total ->
+                    if (transferJob == thisJob && thisJob?.isActive == true) {
+                        _uiState.update {
+                            it.copy(
+                                transfer = ModelTransfer.Importing(model.id, done, total),
+                            )
+                        }
+                    }
+                }
+                if (transferJob != thisJob) return@launch
+
+                _uiState.update { state ->
+                    state.copy(
+                        downloads = state.downloads + (model.id to DownloadState.Ready),
+                        transfer = null,
+                        freeSpaceBytes = modelsRepo.freeSpaceBytes(),
+                        message = "Model ${model.displayName} berhasil diimpor dari penyimpanan.",
+                    )
+                }
+
+                val settings = settingsRepo.settings.first()
+                val selected = ModelCatalog.byId(settings.selectedModelId)
+                if (selected == null || !modelsRepo.isDownloaded(selected)) {
+                    settingsRepo.setSelectedModelId(model.id)
+                    _uiState.update { it.copy(selectedId = model.id) }
+                }
+            } catch (e: CancellationException) {
+                if (transferJob == thisJob) {
+                    _uiState.update { it.copy(transfer = null) }
+                }
+                throw e
+            } catch (t: Throwable) {
+                if (transferJob == thisJob) {
+                    _uiState.update {
+                        it.copy(
+                            transfer = null,
+                            freeSpaceBytes = modelsRepo.freeSpaceBytes(),
+                            message = t.message ?: "Gagal mengimpor model.",
+                        )
+                    }
+                }
+            } finally {
+                if (transferJob == thisJob) transferJob = null
+            }
+        }
+    }
+
+    fun exportModel(model: AiModel, uri: Uri) {
+        if (downloadJob?.isActive == true || transferJob?.isActive == true) return
+        if (!modelsRepo.isDownloaded(model)) {
+            _uiState.update { it.copy(message = "Model ${model.displayName} belum ada.") }
+            return
+        }
+
+        transferJob = viewModelScope.launch {
+            val thisJob = this.coroutineContext[Job]
+            _uiState.update {
+                it.copy(
+                    transfer = ModelTransfer.Exporting(model.id, 0, model.sizeBytes),
+                    message = null,
+                )
+            }
+            try {
+                modelsRepo.exportModel(model, uri) { done, total ->
+                    if (transferJob == thisJob && thisJob?.isActive == true) {
+                        _uiState.update {
+                            it.copy(
+                                transfer = ModelTransfer.Exporting(model.id, done, total),
+                            )
+                        }
+                    }
+                }
+                if (transferJob != thisJob) return@launch
+                _uiState.update {
+                    it.copy(
+                        transfer = null,
+                        message = "Backup ${model.displayName} berhasil disimpan.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                if (transferJob == thisJob) {
+                    _uiState.update { it.copy(transfer = null) }
+                }
+                throw e
+            } catch (t: Throwable) {
+                if (transferJob == thisJob) {
+                    _uiState.update {
+                        it.copy(
+                            transfer = null,
+                            message = t.message ?: "Gagal mengekspor model.",
+                        )
+                    }
+                }
+            } finally {
+                if (transferJob == thisJob) transferJob = null
+            }
+        }
+    }
+
+    fun cancelTransfer() {
+        transferJob?.cancel()
+        _uiState.update { it.copy(transfer = null) }
+    }
+
+    fun dismissMessage() {
+        _uiState.update { it.copy(message = null) }
+    }
+
     fun delete(model: AiModel) {
         val current = _uiState.value.downloads[model.id]
+        if (transferJob?.isActive == true) return
         if (downloadJob?.isActive == true &&
             (current is DownloadState.Downloading || current is DownloadState.Verifying)
         ) {

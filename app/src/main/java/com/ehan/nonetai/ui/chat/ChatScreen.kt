@@ -91,6 +91,7 @@ import com.ehan.nonetai.data.db.DocumentEntity
 import com.ehan.nonetai.data.model.formatBytes
 import com.ehan.nonetai.speech.rememberSpeechInput
 import com.ehan.nonetai.speech.rememberTextSpeaker
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -496,7 +497,10 @@ private fun ChatContent(
                         modelName = state.model?.displayName ?: "NoNet AI",
                     )
                 } else {
-                    PreparingRow(modelName = state.model?.displayName)
+                    PreparingRow(
+                        modelName = state.model?.displayName,
+                        detail = state.preparingDetail,
+                    )
                 }
             }
         }
@@ -636,13 +640,34 @@ private fun Bubble(
 }
 
 @Composable
-private fun PreparingRow(modelName: String?) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-        Spacer(Modifier.width(8.dp))
+private fun PreparingRow(modelName: String?, detail: String?) {
+    var seconds by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000)
+            seconds += 1
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                detail ?: "Menyiapkan ${modelName ?: "model"}…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
-            "Menyiapkan ${modelName ?: "model"}… ini bisa memakan waktu beberapa detik.",
-            style = MaterialTheme.typography.bodySmall,
+            buildString {
+                if (seconds > 0) append("Sudah ${seconds} detik. ")
+                append(
+                    "Ini bukan unduhan—model dibaca dari penyimpanan HP. Pertama kali " +
+                        "bisa 10–60 detik tergantung HP; pesan berikutnya lebih cepat.",
+                )
+            },
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

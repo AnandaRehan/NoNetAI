@@ -1,11 +1,14 @@
 package com.ehan.nonetai.data.model
 
 import android.content.Context
+import android.net.Uri
 import android.os.StatFs
+import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -57,6 +60,24 @@ class ModelRepository(
     }
 
     private fun partialFile(model: AiModel) = File(modelsDir, "${model.fileName}.part")
+
+    /** Returns the provider-reported size, or null when the provider does not expose one. */
+    private fun queryFileSize(uri: Uri): Long? = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) {
+                cursor.getLong(index)
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
 
     /**
      * Downloads [model], resuming when possible. [onProgress] is called with
@@ -136,6 +157,173 @@ class ModelRepository(
         }
 
         finalizeDownload(model, part, target, onProgress)
+    }
+
+    /**
+     * Copies a model file that the user picked through the storage picker into the app's
+     * private model folder. The copied file is checked by size and SHA-256 before it is
+     * exposed as ready, so a wrong or truncated pick cannot be loaded by the chat engine.
+     */
+    suspend fun importModel(
+        model: AiModel,
+        uri: Uri,
+        onProgress: (Long, Long) -> Unit,
+    ) = withContext(ioDispatcher) {
+        val target = fileFor(model)
+        val part = partialFile(model)
+        val expected = model.sizeBytes
+
+        if (target.isFile && target.length() == expected) {
+            onProgress(expected, expected)
+            return@withContext
+        }
+
+        val sourceSize = queryFileSize(uri)
+        if (sourceSize != null && sourceSize > 0 && sourceSize != expected) {
+            throw IOException(
+                "Ukuran file (${formatBytes(sourceSize)}) tidak cocok dengan " +
+                    "${model.displayName} (${formatBytes(expected)}). Pilih file model yang benar.",
+            )
+        }
+
+        val free = freeSpaceBytes()
+        val needed = expected + 128L * 1024 * 1024
+        if (free >= 0 && free < needed) {
+            throw IOException(
+                "Penyimpanan tidak cukup. Butuh sekitar ${formatBytes(expected)} ruang kosong " +
+                    "untuk menyalin model ini.",
+            )
+        }
+
+        part.delete()
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IOException("File yang dipilih tidak bisa dibuka.")
+
+            input.use { source ->
+                FileOutputStream(part).use { out ->
+                    val buffer = ByteArray(256 * 1024)
+                    var copied = 0L
+                    var lastReport = 0L
+                    onProgress(0, expected)
+
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = source.read(buffer)
+                        if (read <= 0) break
+                        copied += read
+                        if (copied > expected) {
+                            throw IOException(
+                                "File yang dipilih lebih besar dari ${model.displayName}. " +
+                                    "Pastikan memilih file model yang benar.",
+                            )
+                        }
+                        out.write(buffer, 0, read)
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport > 150 || copied == expected) {
+                            lastReport = now
+                            onProgress(copied, expected)
+                        }
+                    }
+                    out.flush()
+
+                    if (copied != expected) {
+                        throw IOException(
+                            "Ukuran file tidak cocok: ${formatBytes(copied)} dari " +
+                                "${formatBytes(expected)}. File mungkin belum lengkap.",
+                        )
+                    }
+                }
+            }
+            onProgress(expected, expected)
+
+            model.sha256?.let { expectedHash ->
+                val actual = sha256(part)
+                if (!actual.equals(expectedHash, ignoreCase = true)) {
+                    throw IOException(
+                        "File ini bukan ${model.displayName} atau rusak " +
+                            "(checksum tidak cocok).",
+                    )
+                }
+            }
+
+            target.delete()
+            if (!part.renameTo(target)) {
+                throw IOException("Gagal menyimpan file model ke penyimpanan aplikasi.")
+            }
+            onProgress(expected, expected)
+        } catch (e: CancellationException) {
+            part.delete()
+            throw e
+        } catch (t: Throwable) {
+            part.delete()
+            throw t
+        }
+    }
+
+    /** Writes a downloaded model to a destination picked by the user (for example Downloads). */
+    suspend fun exportModel(
+        model: AiModel,
+        uri: Uri,
+        onProgress: (Long, Long) -> Unit,
+    ) = withContext(ioDispatcher) {
+        val source = fileFor(model)
+        if (!source.isFile || source.length() != model.sizeBytes) {
+            throw IOException(
+                "File ${model.displayName} belum lengkap. Unduh atau impor modelnya dulu.",
+            )
+        }
+
+        val total = source.length()
+        val resolver = context.contentResolver
+        val output = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: resolver.openOutputStream(uri, "w")
+            ?: throw IOException("Lokasi penyimpanan yang dipilih tidak bisa ditulis.")
+
+        try {
+            output.use { out ->
+                source.inputStream().use { input ->
+                    val buffer = ByteArray(256 * 1024)
+                    var copied = 0L
+                    var lastReport = 0L
+                    onProgress(0, total)
+
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                        copied += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport > 150 || copied == total) {
+                            lastReport = now
+                            onProgress(copied, total)
+                        }
+                    }
+                    out.flush()
+
+                    if (copied != total) {
+                        throw IOException(
+                            "Backup tidak selesai: ${formatBytes(copied)} dari " +
+                                "${formatBytes(total)}.",
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            deleteDestinationQuietly(uri)
+            throw e
+        } catch (t: Throwable) {
+            deleteDestinationQuietly(uri)
+            throw t
+        }
+
+        onProgress(total, total)
+    }
+
+    /** Cleans up a half-written backup so it cannot be mistaken for a valid one. */
+    private fun deleteDestinationQuietly(uri: Uri) {
+        runCatching { context.contentResolver.delete(uri, null, null) }
     }
 
     private suspend fun finalizeDownload(
