@@ -17,6 +17,7 @@ class ExampleInstrumentedTest {
   fun useAppContext() {
     // Context of the app under test.
     val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-    assertEquals("com.ehan.nonetai", appContext.packageName)
+    // Debug builds add a .debug suffix, so compare against the actual application ID.
+    assertEquals(BuildConfig.APPLICATION_ID, appContext.packageName)
   }
 }

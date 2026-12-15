@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,33 +7,63 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
-// Release signing is read from environment variables (CI) or user-level Gradle
-// properties in ~/.gradle/gradle.properties (never commit signing secrets):
+val requestedTaskNames = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }
+// Only packaging tasks need a complete release signing config. Release tests and lint
+// should still work on a machine without signing secrets.
+val isReleaseBuild = requestedTaskNames.any { name ->
+    name.contains("Release", ignoreCase = true) &&
+        listOf("assemble", "bundle", "package", "install", "publish")
+            .any { prefix -> name.startsWith(prefix, ignoreCase = true) }
+}
+val isDebugBuild = requestedTaskNames.any { it.contains("Debug", ignoreCase = true) }
+
+// Read local.properties directly so release signing can live there like the SDK path.
+val localProps = Properties().apply {
+    val localFile = rootProject.file("local.properties")
+    if (localFile.exists()) {
+        localFile.inputStream().use { load(it) }
+    }
+}
+
+// Look up a secret without printing its value.
+fun getSecret(key: String, name: String? = null): String? {
+    val sourceAndValue = listOf(
+        "envProvider" to providers.environmentVariable(key).orNull,
+        "gradleProp" to providers.gradleProperty(key).orNull,
+        "localProp" to localProps.getProperty(key),
+    ).firstOrNull { !it.second.isNullOrBlank() }
+
+    if (name != null) {
+        val status = if (sourceAndValue != null) "ADA (${sourceAndValue.first})" else "TIDAK ADA"
+        println("$name $key -> $status")
+    }
+
+    return sourceAndValue?.second
+        ?.trim()
+        ?.removeSurrounding("\"")
+        ?.removeSurrounding("'")
+        ?.takeIf { it.isNotBlank() }
+}
+
+// Release signing is read from environment variables (CI), user-level Gradle properties
+// in ~/.gradle/gradle.properties, or local.properties (never commit signing secrets):
 //   RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
-// Set all four or none. With none, the release APK is signed with the debug key, so it is
-// always signed and installable, but Google Play will not accept it.
+// All four are required for release packaging. Debug builds do not need them.
 val signingKeys = listOf(
     "RELEASE_STORE_FILE",
     "RELEASE_STORE_PASSWORD",
     "RELEASE_KEY_ALIAS",
     "RELEASE_KEY_PASSWORD",
 )
-val releaseSigning: Map<String, String> = signingKeys.mapNotNull { name ->
-    (providers.environmentVariable(name).orNull ?: providers.gradleProperty(name).orNull)
-        ?.takeIf { it.isNotBlank() }
-        ?.let { name to it }
-}.toMap()
-val releaseSigningComplete = releaseSigning.size == signingKeys.size
-val isReleaseBuild = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
 
-if (releaseSigning.isNotEmpty() && !releaseSigningComplete) {
-    val message = "Incomplete release signing config. Missing: ${signingKeys - releaseSigning.keys}"
-    // Only release builds must fail; a partially configured machine should still be
-    // able to run debug builds and tests.
-    if (isReleaseBuild) error(message) else logger.warn("$message (ignored for this non-release build)")
-}
-if (releaseSigning.isEmpty() && isReleaseBuild) {
-    logger.warn("No RELEASE_* signing config found: signing release with the debug key (not Play-publishable).")
+val releaseSigning: Map<String, String> = signingKeys.mapNotNull { name ->
+    getSecret(name, if (!isDebugBuild) "[SIGNING] " else null)?.let { name to it }
+}.toMap()
+
+if (isReleaseBuild) {
+    check(releaseSigning.size == signingKeys.size) {
+        "Incomplete release signing config. Missing: ${signingKeys - releaseSigning.keys}"
+    }
 }
 
 android {
@@ -44,18 +76,14 @@ android {
         applicationId = "com.ehan.nonetai"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+
+        manifestPlaceholders["appLabel"] = "NoNet AI"
     }
 
     signingConfigs {
-        getByName("debug") {
-          val localDebugKs = file("${rootDir}/debug.keystore")
-          if (localDebugKs.exists()) {
-            storeFile = localDebugKs
-          }
-        }
-        if (releaseSigningComplete) {
+        if (releaseSigning.size == signingKeys.size) {
             create("release") {
                 storeFile = file(releaseSigning.getValue("RELEASE_STORE_FILE"))
                 storePassword = releaseSigning.getValue("RELEASE_STORE_PASSWORD")
@@ -66,18 +94,25 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Local debug builds get their own package so they do not replace an installed
+            // NoNet AI. Use -PnoDebugSuffix to build a debug APK that can update the main app.
+            if (!providers.gradleProperty("noDebugSuffix").isPresent) {
+                applicationIdSuffix = ".debug"
+                versionNameSuffix = "-debug"
+                // Only the launcher label differs so both apps can be told apart.
+                manifestPlaceholders["appLabel"] = "NoNet AI (Debug)"
+            }
+        }
+
         release {
-            // Real key when configured, otherwise the debug key: never an unsigned APK.
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
+                "proguard-rules.pro"
             )
-        }
-        debug {
-          signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -156,6 +191,9 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     // Registers ComponentActivity in the manifest so Compose tests can launch it.
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.junit)

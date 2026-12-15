@@ -26,14 +26,23 @@ Tidak ada chat, dokumen, atau suara yang dikirim ke server.
 
 Prasyarat: JDK 17+, Android SDK dengan platform 37 dan build-tools yang sesuai.
 
+Build debug lokal memakai package `com.ehan.nonetai.debug` dan label
+"NoNet AI (Debug)", jadi bisa dipasang berdampingan dengan app utama:
+
 ```bash
 ./gradlew :app:assembleDebug
 ```
 
 APK hasil build ada di `app/build/outputs/apk/debug/app-debug.apk`.
 
-Untuk build release dengan signing sendiri, isi environment variable berikut (atau
-simpan di `~/.gradle/gradle.properties`):
+Untuk membuat APK debug yang memperbarui app utama (package `com.ehan.nonetai`):
+
+```bash
+./gradlew :app:assembleDebug -PnoDebugSuffix
+```
+
+Build release dengan signing sendiri membutuhkan keempat nilai berikut (environment
+variable, `~/.gradle/gradle.properties`, atau `local.properties`):
 
 ```properties
 RELEASE_STORE_FILE=/path/ke/release.jks
@@ -42,8 +51,8 @@ RELEASE_KEY_ALIAS=...
 RELEASE_KEY_PASSWORD=...
 ```
 
-Tanpa konfigurasi tersebut, build release memakai debug key agar APK tetap bisa dipasang
-(hasilnya tidak bisa dipublikasikan ke Play Store).
+Tanpa konfigurasi lengkap, `assembleRelease` berhenti dengan pesan error yang jelas.
+Build debug tetap bisa tanpa signing dan memakai debug key.
 
 ## Catatan perangkat
 
@@ -55,9 +64,11 @@ Tanpa konfigurasi tersebut, build release memakai debug key agar APK tetap bisa 
   aplikasi dipasang ulang. Impor model katalog memeriksa ukuran dan SHA-256; impor model
   lain memeriksa header format LiteRT-LM (`LITERTLM`) lalu menyimpan metadata dan
   SHA-256-nya di aplikasi. File GGUF/llama.cpp tidak didukung.
-- Update APK harus memakai package dan signing key yang sama. Kalau tidak, Android
-  menganggapnya aplikasi lain, sehingga model dan chat tidak ikut terbawa. Ekspor model
-  dulu sebelum uninstall atau ganti key.
+- Update APK harus memakai package dan signing key yang sama. Build debug default punya
+  package `.debug`, jadi bukan update untuk app utama; pakai `-PnoDebugSuffix` atau build
+  release dengan key yang sama. Kalau package/key berbeda, Android menganggapnya aplikasi
+  lain, sehingga model dan chat tidak ikut terbawa. Ekspor model dulu sebelum uninstall
+  atau ganti key.
 - Unduhan yang terputus bisa dilanjutkan: data parsial disimpan sebagai `.part`.
 - Akselerasi GPU bersifat eksperimental. Jika gagal, aplikasi otomatis memakai CPU.
 - Input suara memakai `SpeechRecognizer` on-device. Di HP tanpa fitur tersebut tombol
