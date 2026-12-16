@@ -14,6 +14,8 @@ import com.ehan.nonetai.data.model.AiModel
 import com.ehan.nonetai.data.model.ModelCatalog
 import com.ehan.nonetai.data.settings.AppSettings
 import com.ehan.nonetai.llm.ChatEngine
+import com.ehan.nonetai.llm.GenerationController
+import com.ehan.nonetai.llm.GenerationService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -307,6 +309,9 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
             )
         }
 
+        GenerationController.begin { stopGenerating() }
+        GenerationService.start(app, model.displayName)
+
         generationJob = viewModelScope.launch {
             var conversationId: Long? = snapshot.activeConversationId
             var partial = ""
@@ -407,9 +412,17 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
                 _uiState.update {
                     it.copy(generating = false, preparingModel = false, preparingDetail = null, streamingText = null)
                 }
+                GenerationController.end()
+                GenerationService.stop(app)
                 generationJob = null
             }
         }
+    }
+
+    override fun onCleared() {
+        GenerationController.end()
+        GenerationService.stop(app)
+        super.onCleared()
     }
 
     fun stopGenerating() {

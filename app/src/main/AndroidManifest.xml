@@ -7,6 +7,11 @@
     <!-- Voice input. Audio is processed by the on-device speech recognizer only. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Progress notification with a "Hentikan" action while the AI is answering. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <!-- Android 11+ package visibility: speech recognition and TTS engine discovery. -->
     <queries>
         <intent>
@@ -43,6 +48,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Keeps on-device answer generation alive when the app goes to the background. -->
+        <service
+            android:name=".llm.GenerationService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="On-device AI answer generation" />
+        </service>
     </application>
 
 </manifest>

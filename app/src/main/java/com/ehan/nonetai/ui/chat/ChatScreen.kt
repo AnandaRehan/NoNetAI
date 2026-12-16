@@ -1,7 +1,9 @@
 package com.ehan.nonetai.ui.chat
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -141,7 +143,26 @@ fun ChatScreen(
         }
     }
 
+    // Shown while the AI answers so the user can stop it from outside the app.
+    // The permission is optional: chat keeps working if it is denied.
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+
     LaunchedEffect(Unit) { viewModel.refreshModelState() }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            val prefs = context.getSharedPreferences("permissions", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("notification_permission_asked", false)) {
+                prefs.edit().putBoolean("notification_permission_asked", true).apply()
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     // One-shot TTS event emitted by the ViewModel when a reply finishes.
     LaunchedEffect(state.speakText) {

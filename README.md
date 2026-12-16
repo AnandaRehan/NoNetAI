@@ -8,6 +8,7 @@ Tidak ada chat, dokumen, atau suara yang dikirim ke server.
 - Chat streaming dengan model bahasa lokal (LiteRT-LM dan llama.cpp)
 - Riwayat chat tersimpan lokal (Room)
 - Unduh model sekali, lalu bisa dipakai tanpa internet
+- Notifikasi progres saat AI menjawab di latar belakang, lengkap dengan tombol **Hentikan**
 - Impor/ekspor file model lewat penyimpanan HP untuk backup atau pindah perangkat
 - Impor file `.litertlm` atau `.gguf` di luar katalog, lalu pakai seperti model bawaan
 - Pilihan model sesuai RAM perangkat:
@@ -71,6 +72,14 @@ Build debug tetap bisa tanpa signing dan memakai debug key.
   model dengan template lain memakai ChatML sebagai fallback.
 - Model GGUF tidak perlu ada di katalog. Setelah diimpor, model muncul di daftar dan bisa
   dipilih, diekspor, atau dihapus seperti model bawaan.
+- Library llama.cpp yang dipakai saat ini memproses prompt dalam satu batch maksimal 512
+  token. Supaya app tidak crash, NoNet AI membatasi prompt GGUF ke 500 token: giliran
+  percakapan paling lama dibuang otomatis, dan pesan/dokumen yang terlalu panjang ditolak
+  dengan pesan yang jelas. Jawaban tetap bisa panjang sampai batas konteks model.
+- Saat AI mulai menjawab, app menampilkan notifikasi progres dengan tombol **Hentikan**.
+  Notifikasi tetap ada kalau app ditinggal ke background, jadi generasi bisa dihentikan
+  tanpa membuka app. Di Android 13+ app meminta izin notifikasi sekali; kalau ditolak,
+  chat tetap jalan tetapi tombol Hentikan di notifikasi tidak terlihat.
 - Update APK harus memakai package dan signing key yang sama. Build debug default punya
   package `.debug`, jadi bukan update untuk app utama; pakai `-PnoDebugSuffix` atau build
   release dengan key yang sama. Kalau package/key berbeda, Android menganggapnya aplikasi

@@ -80,9 +80,12 @@ internal class LlamaBackend(private val context: Context) {
             var promptTokens = active.countTokens(fullPrompt)
             val limit = contextSize
 
-            // Drop the oldest user/assistant pairs until the prompt fits. The current
+            // kmpai 0.4.0 hardcodes n_batch = 512 and prefills the whole prompt in
+            // one llama_decode batch. llama.cpp aborts the process when a batch is
+            // larger than n_batch, so the full prompt must stay below that limit.
+            // Drop the oldest user/assistant pairs until it fits; the current
             // question and the persona are always kept.
-            while (promptTokens > limit - MIN_OUTPUT_TOKENS && turns.isNotEmpty()) {
+            while (promptTokens > MAX_PREFILL_TOKENS && turns.isNotEmpty()) {
                 turns = turns.drop(1).dropWhile { it.role != "user" }
                 fullPrompt = buildPrompt(
                     format,
@@ -92,6 +95,12 @@ internal class LlamaBackend(private val context: Context) {
                     model.disableThinking,
                 )
                 promptTokens = active.countTokens(fullPrompt)
+            }
+            if (promptTokens > MAX_PREFILL_TOKENS) {
+                throw ChatEngine.EngineLoadException(
+                    "Pesan atau dokumen ini terlalu panjang untuk model GGUF. " +
+                        "Persingkat teksnya atau pakai model dengan konteks lebih besar.",
+                )
             }
 
             val outputRoom = limit - promptTokens - 16
@@ -111,6 +120,12 @@ internal class LlamaBackend(private val context: Context) {
                 stop = GgufPromptFormatter.stopSequences(format),
             )
 
+            Log.i(
+                TAG,
+                "GGUF prompt: chars=${fullPrompt.length} tokens=$promptTokens " +
+                    "context=$limit outputRoom=$outputRoom maxTokens=${params.maxTokens} " +
+                    "turns=${turns.size}",
+            )
             onPrepareStage(ChatEngine.PrepareStage.WAITING_FIRST_TOKEN)
             val stripper = ThinkingStripper()
             val visible = StringBuilder()
@@ -235,11 +250,19 @@ internal class LlamaBackend(private val context: Context) {
             throw CancellationException("GGUF load cancelled")
         }
 
+        // Never plan around a larger context than the KV cache we actually asked
+        // for. Trimming has to stay inside the allocated context or llama.cpp
+        // aborts mid-generation.
+        val runtimeContext = minOf(
+            loaded.info.contextSize.takeIf { it > 0 } ?: config.contextSize,
+            config.contextSize,
+        )
         synchronized(lock) {
             engine = loaded
             engineKey = key
-            contextSize = loaded.info.contextSize.takeIf { it > 0 } ?: config.contextSize
+            contextSize = runtimeContext
         }
+        Log.i(TAG, "GGUF loaded: info.context=${loaded.info.contextSize} runtime=$runtimeContext")
         return loaded
     }
 
@@ -284,7 +307,13 @@ internal class LlamaBackend(private val context: Context) {
     private companion object {
         const val TAG = "LlamaBackend"
         const val MAX_DOCUMENT_CHARS = 8_000
-        const val MIN_OUTPUT_TOKENS = 512
+
+        /**
+         * kmpai 0.4.0 sets `n_batch = 512` and sends the prompt as a single
+         * `llama_decode` batch, which llama.cpp only tolerates up to `n_batch`
+         * tokens. Stay below it with a small margin for the tokenizer's BOS.
+         */
+        const val MAX_PREFILL_TOKENS = 500
         const val MAX_OUTPUT_TOKENS = 1024
     }
 }
