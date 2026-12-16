@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.ehan.nonetai.data.model.AiModel
+import com.ehan.nonetai.data.model.ModelFormat
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -23,9 +24,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Owns the LiteRT-LM [Engine] and the [Conversation] of the chat that is currently open.
+ * Owns the active inference runtime: LiteRT-LM for `.litertlm` files and llama.cpp for
+ * `.gguf` files, plus the conversation state of the chat that is currently open.
  *
- * Only one reply can be generated at a time. The engine is expensive to load, so it stays
+ * Only one reply can be generated at a time. Engines are expensive to load, so they stay
  * alive while the app is in use and can be released when the system is low on memory.
  */
 class ChatEngine(private val context: Context) {
@@ -41,9 +43,11 @@ class ChatEngine(private val context: Context) {
     class ModelNotReadyException(message: String) : Exception(message)
     class UnsupportedDeviceException(message: String) : Exception(message)
     class EngineLoadException(message: String, cause: Throwable? = null) : Exception(message, cause)
+    class GenerationException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
     private val lock = Any()
     private val generationMutex = Mutex()
+    private val llama = LlamaBackend(context)
 
     private var engine: Engine? = null
     private var engineKey: String = ""
@@ -60,7 +64,7 @@ class ChatEngine(private val context: Context) {
             .onFailure { Log.w(TAG, "Could not lower native LiteRT-LM log level", it) }
     }
 
-    /** LiteRT-LM only ships arm64-v8a and x86_64 native libraries. */
+    /** Both runtimes ship arm64-v8a and x86_64 native libraries. */
     fun isSupportedAbi(): Boolean =
         Build.SUPPORTED_ABIS.any { it == "arm64-v8a" || it == "x86_64" }
 
@@ -86,7 +90,7 @@ class ChatEngine(private val context: Context) {
     ): String = generationMutex.withLock {
         if (!isSupportedAbi()) {
             throw UnsupportedDeviceException(
-                "HP ini belum didukung: LiteRT-LM butuh prosesor arm64. " +
+                "HP ini belum didukung: mesin AI lokal butuh prosesor arm64. " +
                     "Coba HP lain dengan Android 64-bit.",
             )
         }
@@ -100,8 +104,33 @@ class ChatEngine(private val context: Context) {
         synchronized(lock) { generating = true }
         val builder = StringBuilder()
         try {
+            if (model.format == ModelFormat.GGUF) {
+                // Engine loading/freeing and token counting are blocking JNI calls, so
+                // keep them off the main thread; token generation itself runs on IO.
+                return withContext(Dispatchers.Default) {
+                    // Only one backend stays in RAM at a time.
+                    synchronized(lock) { closeLitertLocked() }
+                    llama.streamAnswer(
+                        model = model,
+                        modelFile = modelFile,
+                        history = history,
+                        prompt = prompt,
+                        documentId = documentId,
+                        documentContext = documentContext,
+                        systemPrompt = systemPrompt,
+                        temperature = temperature,
+                        preferGpu = preferGpu,
+                        onPrepareStage = onPrepareStage,
+                        onChunk = onChunk,
+                    )
+                }
+            }
+
             onPrepareStage(PrepareStage.LOADING_MODEL)
             val activeConversation = withContext(Dispatchers.Default) {
+                // The user switched back to a LiteRT-LM model; free the llama.cpp model
+                // away from the main thread.
+                llama.release()
                 ensureEngine(model, modelFile, preferGpu)
                 onPrepareStage(PrepareStage.PREPARING_CONVERSATION)
                 ensureConversation(
@@ -155,6 +184,7 @@ class ChatEngine(private val context: Context) {
 
     /** Asks the native runtime to stop the current generation. */
     fun stop() {
+        llama.stop()
         val current = synchronized(lock) { conversation } ?: return
         runCatching { current.cancelProcess() }
             .onFailure { Log.w(TAG, "cancelProcess failed", it) }
@@ -162,6 +192,7 @@ class ChatEngine(private val context: Context) {
 
     /** Closes the active conversation but keeps the engine loaded. */
     fun releaseConversation() {
+        llama.releaseConversation()
         synchronized(lock) {
             if (generating) return
             runCatching { conversation?.close() }
@@ -172,9 +203,10 @@ class ChatEngine(private val context: Context) {
 
     /** Releases the engine when nothing is being generated. */
     fun releaseIfIdle() {
+        llama.release()
         synchronized(lock) {
             if (generating) return
-            closeAllLocked()
+            closeLitertLocked()
         }
     }
 
@@ -182,7 +214,7 @@ class ChatEngine(private val context: Context) {
         val key = "${model.id}|$preferGpu|${modelFile.length()}"
         synchronized(lock) {
             if (engine != null && engineKey == key) return
-            closeAllLocked()
+            closeLitertLocked()
         }
 
         val backends = buildList {
@@ -317,7 +349,7 @@ class ChatEngine(private val context: Context) {
         }
     }
 
-    private fun closeAllLocked() {
+    private fun closeLitertLocked() {
         runCatching { conversation?.close() }
         conversation = null
         conversationKey = ""

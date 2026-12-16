@@ -136,7 +136,7 @@ fun ModelsScreen(
                 ) {
                     Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Impor model lain (.litertlm)")
+                    Text("Impor model lain (.litertlm / .gguf)")
                 }
             }
             items(state.models, key = { it.id }) { model ->
@@ -316,13 +316,14 @@ private fun DownloadInfoCard(state: ModelsUiState) {
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
-                "Mau model LiteRT-LM lain yang nggak ada di daftar? Pakai tombol Impor model " +
-                    "lain. Format yang didukung hanya .litertlm; file GGUF/llama.cpp belum bisa.",
+                "Mau model lain yang nggak ada di daftar? Pakai tombol Impor model lain. " +
+                    "Format yang didukung: .litertlm (LiteRT-LM) dan .gguf (llama.cpp). " +
+                    "Untuk GGUF, pilih model chat dengan kuantisasi Q4/Q5 supaya RAM cukup.",
                 style = MaterialTheme.typography.bodySmall,
             )
             if (!state.deviceSupported) {
                 Text(
-                    "HP ini belum mendukung LiteRT-LM. Dibutuhkan Android 64-bit (arm64).",
+                    "HP ini belum mendukung mesin AI lokal. Dibutuhkan Android 64-bit (arm64).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )

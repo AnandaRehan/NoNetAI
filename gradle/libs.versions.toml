@@ -67,6 +67,7 @@ media3 = "1.8.0"
 
 # On-device AI
 litertlm = "0.20.1"
+kmpai = "0.4.0"
 
 
 [libraries]
@@ -166,6 +167,7 @@ androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplaye
 
 # On-device AI
 litertlm-android = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
+kmpai-llm = { group = "io.github.fadizg.kmpai", name = "llm", version.ref = "kmpai" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

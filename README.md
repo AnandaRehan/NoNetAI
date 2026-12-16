@@ -5,11 +5,11 @@ Tidak ada chat, dokumen, atau suara yang dikirim ke server.
 
 ## Fitur
 
-- Chat streaming dengan model bahasa lokal (LiteRT-LM / Google AI Edge)
+- Chat streaming dengan model bahasa lokal (LiteRT-LM dan llama.cpp)
 - Riwayat chat tersimpan lokal (Room)
 - Unduh model sekali, lalu bisa dipakai tanpa internet
 - Impor/ekspor file model lewat penyimpanan HP untuk backup atau pindah perangkat
-- Impor file `.litertlm` lain di luar katalog, lalu pakai seperti model bawaan
+- Impor file `.litertlm` atau `.gguf` di luar katalog, lalu pakai seperti model bawaan
 - Pilihan model sesuai RAM perangkat:
   - **Qwen3 0.6B** — 614 MB, untuk HP RAM 4 GB ke atas
   - **Qwen3 1.7B (int4)** — 977 MB, rekomendasi untuk RAM 6 GB
@@ -25,6 +25,7 @@ Tidak ada chat, dokumen, atau suara yang dikirim ke server.
 ## Build
 
 Prasyarat: JDK 17+, Android SDK dengan platform 37 dan build-tools yang sesuai.
+Library llama.cpp sudah membawa `.so` siap pakai, jadi NDK tidak diperlukan untuk build app.
 
 Build debug lokal memakai package `com.ehan.nonetai.debug` dan label
 "NoNet AI (Debug)", jadi bisa dipasang berdampingan dengan app utama:
@@ -56,14 +57,20 @@ Build debug tetap bisa tanpa signing dan memakai debug key.
 
 ## Catatan perangkat
 
-- LiteRT-LM hanya menyediakan library native **arm64-v8a** dan **x86_64**.
-  HP Android 32-bit saja tidak didukung.
+- Aplikasi ini membutuhkan **Android 8.0+ (minSdk 26)** dan library native
+  **arm64-v8a** atau **x86_64**. HP Android 32-bit saja tidak didukung.
 - Model disimpan di penyimpanan privat aplikasi (`files/models`). Menghapus data aplikasi
   juga menghapus model yang sudah diunduh.
 - File model bisa dibackup lewat ikon simpan di kartu model, lalu diimpor lagi kalau
   aplikasi dipasang ulang. Impor model katalog memeriksa ukuran dan SHA-256; impor model
-  lain memeriksa header format LiteRT-LM (`LITERTLM`) lalu menyimpan metadata dan
-  SHA-256-nya di aplikasi. File GGUF/llama.cpp tidak didukung.
+  lain memeriksa header `.litertlm` (`LITERTLM`) atau `.gguf` (`GGUF` + versi), membaca
+  metadata GGUF, lalu menyimpan metadata dan SHA-256-nya di aplikasi.
+- GGUF dijalankan dengan llama.cpp dan selalu memakai CPU (switch GPU hanya untuk
+  LiteRT-LM). Gunakan model chat dengan kuantisasi Q4/Q5 dan ukuran file yang muat di RAM.
+  Template yang dikenali: ChatML (Qwen), Llama 3, Gemma, Llama 2, Mistral, dan Phi-3;
+  model dengan template lain memakai ChatML sebagai fallback.
+- Model GGUF tidak perlu ada di katalog. Setelah diimpor, model muncul di daftar dan bisa
+  dipilih, diekspor, atau dihapus seperti model bawaan.
 - Update APK harus memakai package dan signing key yang sama. Build debug default punya
   package `.debug`, jadi bukan update untuk app utama; pakai `-PnoDebugSuffix` atau build
   release dengan key yang sama. Kalau package/key berbeda, Android menganggapnya aplikasi
@@ -84,7 +91,7 @@ Build debug tetap bisa tanpa signing dan memakai debug key.
 
 | Bagian | Teknologi |
 | --- | --- |
-| Inference | `com.google.ai.edge.litertlm:litertlm-android` |
+| Inference | LiteRT-LM (`litertlm-android`) + llama.cpp (`io.github.fadizg.kmpai:llm`) |
 | Riwayat chat | Room |
 | Dokumen & pencarian | PDFBox-Android, chunking teks, BM25 lokal |
 | Suara | `SpeechRecognizer` on-device + Android TTS |
@@ -93,5 +100,6 @@ Build debug tetap bisa tanpa signing dan memakai debug key.
 | Navigasi | Navigation Compose |
 | Unduh model | OkHttp (resume + verifikasi ukuran/SHA-256) |
 
-Model diunduh dari organisasi publik `litert-community` di Hugging Face. Aplikasi ini
-tidak memerlukan akun atau token Hugging Face.
+Model katalog diunduh dari organisasi publik `litert-community` di Hugging Face. Aplikasi
+ini tidak memerlukan akun atau token Hugging Face. Model GGUF diimpor dari penyimpanan HP
+dan dijalankan sepenuhnya lokal lewat llama.cpp.

@@ -728,7 +728,7 @@ private fun UnsupportedCard() {
         ElevatedSuggestionCard(
             icon = { Icon(Icons.Filled.ErrorOutline, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.error) },
             title = "HP ini belum didukung",
-            body = "LiteRT-LM membutuhkan perangkat Android 64-bit (arm64). " +
+            body = "Mesin AI lokal membutuhkan perangkat Android 64-bit (arm64). " +
                 "Coba pasang aplikasi ini di HP lain.",
             actionLabel = null,
             onAction = {},

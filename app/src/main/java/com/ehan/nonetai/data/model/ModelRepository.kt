@@ -298,9 +298,9 @@ class ModelRepository(
     }
 
     /**
-     * Copies any LiteRT-LM file the user picked, then registers it as a custom model. Unlike the
-     * catalog import above, there is no known expected size or checksum, so the hash is computed
-     * while copying and stored for future integrity checks.
+     * Copies a `.litertlm` or `.gguf` file the user picked, then registers it as a custom
+     * model. Unlike the catalog import above, there is no known expected size or checksum,
+     * so the hash is computed while copying and stored for future integrity checks.
      */
     suspend fun importCustomModel(
         uri: Uri,
@@ -324,6 +324,7 @@ class ModelRepository(
         val digest = MessageDigest.getInstance("SHA-256")
         var copied = 0L
         val total = sourceSize ?: 0L
+        var format = ModelFormat.LITERTLM
 
         try {
             val input = context.contentResolver.openInputStream(uri)
@@ -334,8 +335,9 @@ class ModelRepository(
                     var lastReport = 0L
                     onProgress(0, total)
 
-                    // Every .litertlm container starts with this 8-byte magic. Checking it
-                    // stops a wrong pick (GGUF, APK, photo) before it wastes space or time.
+                    // Check the container magic before copying gigabytes of data.
+                    // .litertlm starts with "LITERTLM"; .gguf starts with "GGUF" plus
+                    // a little-endian version number.
                     val header = ByteArray(8)
                     var headerRead = 0
                     while (headerRead < header.size) {
@@ -343,14 +345,18 @@ class ModelRepository(
                         if (read <= 0) break
                         headerRead += read
                     }
-                    if (headerRead != header.size ||
-                        String(header, Charsets.US_ASCII) != "LITERTLM"
-                    ) {
+                    val detected = if (headerRead == header.size) {
+                        GgufMetadataReader.detectFormat(header)
+                    } else {
+                        null
+                    }
+                    if (detected == null) {
                         throw IOException(
-                            "File ini bukan model LiteRT-LM yang valid. Pilih file " +
-                                ".litertlm (format GGUF/llama.cpp belum didukung).",
+                            "File ini bukan model .litertlm atau .gguf yang valid. " +
+                                "Pilih file model yang benar.",
                         )
                     }
+                    format = detected
                     digest.update(header)
                     out.write(header)
                     copied = header.size.toLong()
@@ -400,18 +406,28 @@ class ModelRepository(
                 return@withContext existing
             }
 
-            val sourceName = queryDisplayName(uri)
-            val displayName = sourceName
-                ?.substringBeforeLast('.', sourceName)
+            val ggufInfo = if (format == ModelFormat.GGUF) {
+                runCatching { GgufMetadataReader.read(temp) }.getOrNull()
+            } else {
+                null
+            }
+            val rawSourceName = queryDisplayName(uri)
+            val sourceName = rawSourceName
+                ?.substringBeforeLast('.', rawSourceName)
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
+            val displayName = ggufInfo?.name
+                ?.removeSuffix(".gguf")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: sourceName
                 ?: "Model impor"
             val base = displayName
                 .replace(Regex("[^A-Za-z0-9._-]+"), "_")
                 .trim('_', '.', '-')
                 .take(40)
                 .ifBlank { "Model" }
-            val fileName = "$base-${hash.take(12)}.litertlm"
+            val fileName = "$base-${hash.take(12)}.${format.extension}"
             val target = File(modelsDir, fileName)
 
             target.delete()
@@ -419,21 +435,44 @@ class ModelRepository(
                 throw IOException("Gagal menyimpan file model ke penyimpanan aplikasi.")
             }
 
+            val isQwen3 = ggufInfo?.architecture?.startsWith("qwen3") == true ||
+                displayName.contains("qwen3", ignoreCase = true)
             val model = AiModel(
                 id = "custom-$hash",
                 displayName = displayName,
-                tagline = "Model impor",
-                description = "Model LiteRT-LM yang diimpor dari penyimpanan HP. " +
-                    "Kualitas dan kompatibilitas tergantung file yang dipilih.",
+                tagline = if (format == ModelFormat.GGUF) {
+                    "Model GGUF" + (ggufInfo?.architecture?.takeIf { it.isNotBlank() }
+                        ?.let { " · $it" } ?: "")
+                } else {
+                    "Model impor"
+                },
+                description = if (format == ModelFormat.GGUF) {
+                    "Model GGUF yang dijalankan dengan llama.cpp di HP. " +
+                        "Kualitas dan kompatibilitas tergantung file yang dipilih."
+                } else {
+                    "Model LiteRT-LM yang diimpor dari penyimpanan HP. " +
+                        "Kualitas dan kompatibilitas tergantung file yang dipilih."
+                },
                 fileName = fileName,
                 downloadUrl = "",
                 sizeBytes = copied,
                 sha256 = hash,
                 minRamGb = 0,
                 license = "File pengguna",
-                // Qwen3 files think by default; their reasoning channel is not shown in
-                // the chat, so use the fast non-thinking mode for imported Qwen models.
-                disableThinking = displayName.contains("qwen", ignoreCase = true),
+                // Qwen3 files think by default. GGUF uses a non-thinking prompt;
+                // LiteRT-LM uses its extra context flag.
+                disableThinking = if (format == ModelFormat.GGUF) {
+                    isQwen3
+                } else {
+                    displayName.contains("qwen", ignoreCase = true)
+                },
+                format = format,
+                architecture = ggufInfo?.architecture,
+                chatFormat = if (format == ModelFormat.GGUF) {
+                    ggufInfo?.chatFormat ?: GgufChatFormat.CHATML
+                } else {
+                    null
+                },
                 isCustom = true,
             )
             customStore.add(model)

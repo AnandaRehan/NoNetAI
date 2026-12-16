@@ -238,7 +238,7 @@ class ModelsViewModel(private val app: NonetaiApp) : ViewModel() {
         }
     }
 
-    /** Imports a LiteRT-LM file that is not part of the built-in catalog. */
+    /** Imports a LiteRT-LM or GGUF file that is not part of the built-in catalog. */
     fun importCustomModel(uri: Uri) {
         if (downloadJob?.isActive == true || transferJob?.isActive == true) return
 

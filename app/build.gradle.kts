@@ -74,10 +74,11 @@ android {
 
     defaultConfig {
         applicationId = "com.ehan.nonetai"
-        minSdk = 24
+        // kmp-ai (llama.cpp) requires Android 8.0+.
+        minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         manifestPlaceholders["appLabel"] = "NoNet AI"
     }
@@ -175,8 +176,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
 
-    // On-device LLM runtime
+    // On-device LLM runtimes: LiteRT-LM (.litertlm) and llama.cpp (.gguf)
     implementation(libs.litertlm.android)
+    implementation(libs.kmpai.llm)
 
     // Offline document text extraction
     implementation(libs.pdfbox.android)

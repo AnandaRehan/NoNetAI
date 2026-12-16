@@ -58,13 +58,27 @@ class CustomModelStore(context: Context) {
                 val displayName = item.optString("displayName")
                     .takeIf { it.isNotBlank() }
                     ?: fileName.substringBeforeLast('.', fileName)
+                val format = parseFormat(
+                    raw = item.optString("format").takeIf { it.isNotBlank() },
+                    fileName = fileName,
+                )
+                val architecture = item.optString("architecture")
+                    .takeIf { it.isNotBlank() }
+                val chatFormat = item.optString("chatFormat")
+                    .takeIf { it.isNotBlank() }
+                    ?.let { raw -> runCatching { GgufChatFormat.valueOf(raw) }.getOrNull() }
                 add(
                     AiModel(
                         id = id,
                         displayName = displayName,
-                        tagline = "Model impor",
-                        description = "Model LiteRT-LM yang diimpor dari penyimpanan HP. " +
-                            "Kualitas dan kompatibilitas tergantung file yang dipilih.",
+                        tagline = if (format == ModelFormat.GGUF) "Model GGUF" else "Model impor",
+                        description = if (format == ModelFormat.GGUF) {
+                            "Model GGUF yang dijalankan dengan llama.cpp di HP. " +
+                                "Kualitas dan kompatibilitas tergantung file yang dipilih."
+                        } else {
+                            "Model LiteRT-LM yang diimpor dari penyimpanan HP. " +
+                                "Kualitas dan kompatibilitas tergantung file yang dipilih."
+                        },
                         fileName = fileName,
                         downloadUrl = "",
                         sizeBytes = size,
@@ -72,6 +86,9 @@ class CustomModelStore(context: Context) {
                         minRamGb = 0,
                         license = "File pengguna",
                         disableThinking = item.optBoolean("disableThinking", false),
+                        format = format,
+                        architecture = architecture,
+                        chatFormat = chatFormat,
                         isCustom = true,
                     ),
                 )
@@ -89,11 +106,26 @@ class CustomModelStore(context: Context) {
                     put("fileName", model.fileName)
                     put("sizeBytes", model.sizeBytes)
                     put("disableThinking", model.disableThinking)
+                    put("format", model.format.name)
+                    model.architecture?.let { put("architecture", it) }
+                    model.chatFormat?.let { put("chatFormat", it.name) }
                     model.sha256?.let { put("sha256", it) }
                 },
             )
         }
         prefs.edit().putString(KEY_MODELS, array.toString()).apply()
+    }
+
+    private fun parseFormat(raw: String?, fileName: String): ModelFormat {
+        raw?.let { value ->
+            runCatching { ModelFormat.valueOf(value) }.getOrNull()?.let { return it }
+        }
+        // Entries written before GGUF support existed have no format field.
+        return if (fileName.endsWith(".gguf", ignoreCase = true)) {
+            ModelFormat.GGUF
+        } else {
+            ModelFormat.LITERTLM
+        }
     }
 
     private companion object {

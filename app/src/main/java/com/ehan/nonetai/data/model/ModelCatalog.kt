@@ -3,6 +3,22 @@ package com.ehan.nonetai.data.model
 import android.app.ActivityManager
 import android.content.Context
 
+/** Container/inference format of a model file. */
+enum class ModelFormat(val extension: String) {
+    LITERTLM("litertlm"),
+    GGUF("gguf"),
+}
+
+/** Prompt format used by a GGUF model. Chosen from its metadata when importing. */
+enum class GgufChatFormat {
+    CHATML,
+    LLAMA3,
+    GEMMA,
+    LLAMA2,
+    MISTRAL,
+    PHI3,
+}
+
 /**
  * A model that can be downloaded once and then used fully offline.
  *
@@ -22,6 +38,12 @@ data class AiModel(
     val license: String,
     /** Qwen3 models think by default; chat should use the fast, non-thinking mode. */
     val disableThinking: Boolean = false,
+    /** Container format; built-in catalog files are LiteRT-LM. */
+    val format: ModelFormat = ModelFormat.LITERTLM,
+    /** GGUF architecture from `general.architecture`, e.g. `qwen3` or `llama`. */
+    val architecture: String? = null,
+    /** Prompt format detected from the GGUF chat template. */
+    val chatFormat: GgufChatFormat? = null,
     /** True for a file the user imported from storage instead of the built-in catalog. */
     val isCustom: Boolean = false,
 )

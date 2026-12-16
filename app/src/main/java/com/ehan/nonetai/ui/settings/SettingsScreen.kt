@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ehan.nonetai.BuildConfig
+import com.ehan.nonetai.data.model.ModelFormat
 import com.ehan.nonetai.data.settings.DEFAULT_SYSTEM_PROMPT
 import kotlinx.coroutines.launch
 
@@ -227,7 +228,11 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    "Runtime: LiteRT-LM (Google AI Edge)",
+                    if (state.model?.format == ModelFormat.GGUF) {
+                        "Runtime: llama.cpp (CPU)"
+                    } else {
+                        "Runtime: LiteRT-LM (Google AI Edge)"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

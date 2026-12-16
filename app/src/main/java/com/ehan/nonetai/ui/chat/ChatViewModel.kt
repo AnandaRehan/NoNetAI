@@ -291,7 +291,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
         }
         if (!chatEngine.isSupportedAbi()) {
             _uiState.update {
-                it.copy(error = "HP ini belum didukung. LiteRT-LM butuh perangkat Android 64-bit (arm64).")
+                it.copy(error = "HP ini belum didukung. Mesin AI lokal butuh perangkat Android 64-bit (arm64).")
             }
             return
         }
@@ -495,6 +495,7 @@ class ChatViewModel(private val app: NonetaiApp) : ViewModel() {
         is ChatEngine.UnsupportedDeviceException -> t.message ?: "HP ini belum didukung."
         is ChatEngine.ModelNotReadyException -> t.message ?: "Model belum siap."
         is ChatEngine.EngineLoadException -> t.message ?: "Gagal memuat model."
+        is ChatEngine.GenerationException -> t.message ?: "Gagal menjalankan model."
         is OutOfMemoryError -> "RAM tidak cukup untuk memuat model. Tutup aplikasi lain atau pakai model yang lebih kecil."
         else -> "Terjadi kesalahan: ${t.message ?: t.javaClass.simpleName}"
     }
